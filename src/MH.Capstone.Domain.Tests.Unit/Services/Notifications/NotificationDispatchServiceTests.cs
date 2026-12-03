@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Security.Claims;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -8,6 +10,7 @@ using MH.Capstone.Domain.DataModels;
 using MH.Capstone.Domain.Services.Abstraction;
 using MH.Capstone.Domain.Services.Notifications;
 using MH.Capstone.Tests.SharedInternals;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
@@ -21,6 +24,7 @@ namespace MH.Capstone.Domain.Tests.Unit.Services.Notifications
     {
         private Mock<INotificationPreferenceService> _mockPreferenceService;
         private Channel<EmailMessage> _emailChannel;
+        private Mock<UserManager<ApplicationUser>> _mockUserManager;
 
         [SetUp]
         public new void SetUp()
@@ -28,6 +32,11 @@ namespace MH.Capstone.Domain.Tests.Unit.Services.Notifications
             base.SetUp();
             _mockPreferenceService = new Mock<INotificationPreferenceService>();
             _emailChannel = Channel.CreateUnbounded<EmailMessage>();
+            _mockUserManager = new Mock<UserManager<ApplicationUser>>(
+                Mock.Of<IUserStore<ApplicationUser>>(), null!, null!, null!, null!, null!, null!, null!, null!);
+            _mockUserManager
+                .Setup(m => m.GetClaimsAsync(It.IsAny<ApplicationUser>()))
+                .ReturnsAsync(new List<Claim>());
         }
 
         protected override NotificationDispatchService CreateSut() =>
@@ -36,7 +45,8 @@ namespace MH.Capstone.Domain.Tests.Unit.Services.Notifications
                 _mockUserService.Object,
                 NullLogger<INotificationService>.Instance,
                 _mockPreferenceService.Object,
-                _emailChannel.Writer);
+                _emailChannel.Writer,
+                _mockUserManager.Object);
 
         private async Task<EmailMessage?> TryReadEmailAsync()
         {
@@ -69,6 +79,26 @@ namespace MH.Capstone.Domain.Tests.Unit.Services.Notifications
 
             Assert.That(_emailChannel.Reader.TryRead(out var queued), Is.True);
             Assert.That(queued!.Recipient, Is.EqualTo(user.Email));
+        }
+
+        [Test]
+        public async Task SendNotificationAsync_SystemCritical_UserWithSuppressEmailClaim_DeliversInAppOnly()
+        {
+            var user = new ApplicationUser { Id = Guid.NewGuid().ToString(), Email = "fake@test.com" };
+            var notif = NotificationValidValuesSource.GetValidNotification(user.GuidId);
+
+            _mockUserService
+                .Setup(s => s.GetUserByIdAsync(It.IsAny<Guid>()))
+                .ReturnsAsync(user);
+            _mockUserManager
+                .Setup(m => m.GetClaimsAsync(user))
+                .ReturnsAsync(new List<Claim> { new(ApplicationUser.SuppressEmailClaimType, "true") });
+
+            var sut = CreateSut();
+            await sut.SendNotificationAsync(notif, NotificationType.SystemCritical);
+
+            _mockNotificationRepository.Verify(r => r.AddOrUpdateAsync(It.IsAny<Notification>()), Times.Once);
+            Assert.That(_emailChannel.Reader.TryRead(out _), Is.False);
         }
 
         [Test]

@@ -5,6 +5,7 @@ using MH.Capstone.Domain.Services.Abstraction;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
+using System.Security.Claims;
 
 namespace MH.Capstone.Domain.Services
 {
@@ -34,13 +35,23 @@ namespace MH.Capstone.Domain.Services
 
         public async Task<bool> RegisterUserAsync(string email, string password, string displayName = "UNSET")
         {
-            // Implement registration logic
-            // Creating a new ApplicationUser with the provided email
+            return (await CreateUserAsync(email, password, displayName, suppressEmail: false)).Succeeded;
+        }
+
+        public Task<IdentityResult> CreateUserWithoutEmailAsync(string email, string password, string displayName)
+        {
+            return CreateUserAsync(email, password, displayName, suppressEmail: true);
+        }
+
+        private async Task<IdentityResult> CreateUserAsync(string email, string password, string displayName, bool suppressEmail)
+        {
             var user = new ApplicationUser
             {
                 UserName = email, //Identity requires UserName
                 Email = email,
-                DisplayName = string.IsNullOrWhiteSpace(displayName) ? "UNSET" : displayName
+                DisplayName = string.IsNullOrWhiteSpace(displayName) ? "UNSET" : displayName,
+                // No confirmation step for accounts that can't receive the verification email
+                EmailConfirmed = suppressEmail
             };
 
             // Use UserManager to create the user with the hashed password
@@ -49,7 +60,20 @@ namespace MH.Capstone.Domain.Services
             if (!result.Succeeded)
             {
                 // failed to register user (e.g. email already exists, password doesn't meet requirements, etc.)
-                return false;
+                return result;
+            }
+
+            // Must be in place before the welcome notification below, or it would be emailed
+            if (suppressEmail)
+            {
+                var claimResult = await _userManager.AddClaimAsync(user,
+                    new Claim(ApplicationUser.SuppressEmailClaimType, "true"));
+                if (!claimResult.Succeeded)
+                {
+                    // Don't leave behind an account that could still be emailed
+                    await _userManager.DeleteAsync(user);
+                    return claimResult;
+                }
             }
 
             // Handle post-registration logic, such as sending a welcome notification
@@ -60,7 +84,7 @@ namespace MH.Capstone.Domain.Services
             // Add the default User role to new accounts
             await _userManager.AddToRoleAsync(user, "User");
 
-            return true;
+            return IdentityResult.Success;
         }
 
 

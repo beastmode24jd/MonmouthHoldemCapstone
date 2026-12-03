@@ -14,7 +14,8 @@ namespace MH.Capstone.Domain.DataModels
         UserUnlocked = 3,
         // Handles promoting and demoting from Admin.
         RolePromotion = 4,
-        RoleDemotion = 5
+        RoleDemotion = 5,
+        UserCreated = 6
         
     }
 }
