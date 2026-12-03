@@ -26,6 +26,15 @@ namespace MH.Capstone.WebApp
         {
             var builder = WebApplication.CreateBuilder(args);
             var app = Configure(builder);
+
+            // Self-hosted (Docker) deployments apply migrations at startup instead of running EF bundles.
+            if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+            {
+                using var scope = app.Services.CreateScope();
+                scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.Migrate();
+                scope.ServiceProvider.GetRequiredService<CacheDbContext>().Database.Migrate();
+            }
+
             app.Run();
         }
 
@@ -53,10 +62,7 @@ namespace MH.Capstone.WebApp
             // Add EF Core DbContexts
             builder.Services.AddDbContext<ApplicationDbContext>(opt => opt
                 .UseLazyLoadingProxies()
-                .UseSqlServer(appConnStr, sqlOptions =>
-                    // Handle transient Azure SQL failures
-                    sqlOptions.EnableRetryOnFailure()
-                        .MigrationsHistoryTable("__EFMigrationsHistory_ApplicationDbContext"))
+                .UseConfiguredDatabase(builder.Configuration, appConnStr, "__EFMigrationsHistory_ApplicationDbContext")
                     // Must implement the synchronous SeedData method for EF Core Tooling.
                     .UseSeeding((context, _) => {
                         if (context is ApplicationDbContext appSyncContext)
@@ -76,10 +82,7 @@ namespace MH.Capstone.WebApp
             // Register second DbContext for caching (uses same connection string/options as ApplicationDbContext, no seeding)
             builder.Services.AddDbContext<CacheDbContext>(opt => opt
                 .UseLazyLoadingProxies()
-                .UseSqlServer(appConnStr, sqlOptions => 
-                    // Handle transient Azure SQL failures
-                    sqlOptions.EnableRetryOnFailure()
-                        .MigrationsHistoryTable("__EFMigrationsHistory_CacheDbContext"))
+                .UseConfiguredDatabase(builder.Configuration, appConnStr, "__EFMigrationsHistory_CacheDbContext")
             );
 
             // Configure Identity for authentication
@@ -174,7 +177,28 @@ namespace MH.Capstone.WebApp
             var emailSender = builder.Configuration.GetValue<string>("Email:SenderAddress");
             var useRealEmailer = featureFlags.IsEnabled("UseRealEmailerService");
 
-            if (useRealEmailer && !EF.IsDesignTime)
+            // Email:Provider picks the real sender: "Azure" (default) or "Smtp" (e.g. Amazon SES SMTP).
+            var emailProvider = builder.Configuration.GetValue<string>("Email:Provider") ?? "Azure";
+
+            if (useRealEmailer && !EF.IsDesignTime && emailProvider.Equals("Smtp", StringComparison.OrdinalIgnoreCase))
+            {
+                var smtp = builder.Configuration.GetSection("Email:Smtp");
+                var smtpHost = smtp["Host"];
+                var smtpUser = smtp["Username"];
+                var smtpPassword = smtp["Password"];
+                var smtpPort = smtp.GetValue("Port", 587);
+
+                if (string.IsNullOrWhiteSpace(smtpHost) || string.IsNullOrWhiteSpace(smtpUser) || string.IsNullOrWhiteSpace(smtpPassword) || string.IsNullOrWhiteSpace(emailSender))
+                {
+                    throw new InvalidOperationException("UseRealEmailerService is enabled with Email:Provider=Smtp but SMTP is not configured. Please set Email:Smtp:Host, Email:Smtp:Username, Email:Smtp:Password and Email:SenderAddress.");
+                }
+
+                builder.Services.AddSingleton<IEmailService>(sp =>
+                    new SmtpEmailService(smtpHost, smtpPort, smtpUser, smtpPassword, emailSender, sp.GetRequiredService<ILogger<SmtpEmailService>>()));
+
+                entryLogger.LogInformation("SmtpEmailService registered for {Host}:{Port} (feature flag enabled).", smtpHost, smtpPort);
+            }
+            else if (useRealEmailer && !EF.IsDesignTime)
             {
                 if (string.IsNullOrWhiteSpace(emailConnectionString) || string.IsNullOrWhiteSpace(emailSender))
                 {
@@ -247,7 +271,7 @@ namespace MH.Capstone.WebApp
             app.UseRouting();
 
             var rewriteOpts = new RewriteOptions()
-                .AddRedirect("github", "https://github.com/jmcshane22/MonmouthHoldemCapstone");
+                .AddRedirect("github", "https://github.com/beastmode24jd/MonmouthHoldemCapstone");
             
             app.UseRewriter(rewriteOpts);
             

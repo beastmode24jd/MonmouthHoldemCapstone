@@ -1,0 +1,6 @@
+**/bin/
+**/obj/
+**/node_modules/
+**/appsettings.*.json
+*Tests*/
+**/wwwroot/uploads/

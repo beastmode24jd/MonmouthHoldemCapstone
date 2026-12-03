@@ -1,0 +1,74 @@
+# Self-hosted stack: Postgres + the WebApp (e.g. on a Raspberry Pi 5), published through a
+# Cloudflare Tunnel. Secrets go in a .env file next to this one (gitignored); see docs/self_hosting.md.
+#
+# Networks:
+#   backend        - private, app <-> db only. `internal: true` also blocks it from the internet.
+#   CFTunnelBridge - created outside this file; cloudflared lives there and proxies to waid-app:8080.
+# No host ports are published: the only way in is the tunnel.
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: waid
+      POSTGRES_USER: waid
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U waid -d waid"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: ./src
+      dockerfile: MH.Capstone.WebApp/Dockerfile
+    image: waid-app:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      # Trust X-Forwarded-Proto/For from cloudflared so the app knows requests arrived over HTTPS.
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      Database__Provider: Postgres
+      Database__MigrateOnStartup: "true"
+      ConnectionStrings__DataDb: "Host=db;Database=waid;Username=waid;Password=${POSTGRES_PASSWORD}"
+      AdminAccount__Hidden__Email: ${ADMIN_EMAIL:-}
+      AdminAccount__Hidden__Password: ${ADMIN_PASSWORD:-}
+      # Email: Amazon SES over SMTP (Email__Provider=Azure + AZURE_COMMS_CONNSTR also still works)
+      FeatureFlags__UseRealEmailerService: ${USE_REAL_EMAILER:-false}
+      Email__Provider: ${EMAIL_PROVIDER:-Smtp}
+      Email__SenderAddress: ${EMAIL_SENDER:-noreply@jddevs.net}
+      Email__Smtp__Host: ${SMTP_HOST:-email-smtp.us-east-2.amazonaws.com}
+      Email__Smtp__Port: ${SMTP_PORT:-587}
+      Email__Smtp__Username: ${SMTP_USERNAME:-}
+      Email__Smtp__Password: ${SMTP_PASSWORD:-}
+      ConnectionStrings__AzureCommunicationServices: ${AZURE_COMMS_CONNSTR:-Placeholder4GitHub}
+      Api__External__Ninjas__ApiKey: ${NINJAS_API_KEY:-Placeholder4GitHub}
+      FeatureFlags__EnableGeminiAIService: ${ENABLE_GEMINI:-false}
+      Gemini__ApiKey: ${GEMINI_API_KEY:-YOUR_KEY_HERE}
+    volumes:
+      - dpkeys:/home/app/.aspnet/DataProtection-Keys
+      - uploads:/app/wwwroot/uploads
+    # waid-app = unique name on the shared tunnel network; the tunnel targets http://waid-app:8080
+    networks:
+      backend:
+      CFTunnelBridge:
+        aliases: [waid-app]
+
+volumes:
+  pgdata:
+  dpkeys:
+  uploads:
+
+networks:
+  backend:
+    internal: true
+  CFTunnelBridge:
+    external: true
