@@ -2,6 +2,7 @@ using MH.Capstone.Domain.DataAccess;
 using MH.Capstone.Domain.DataAccess.Repositories;
 using MH.Capstone.Domain.DataModels;
 using MH.Capstone.Domain.Services.Abstraction;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 using System.Threading.Channels;
 
@@ -11,17 +12,20 @@ namespace MH.Capstone.Domain.Services.Notifications
     {
         private readonly INotificationPreferenceService _preferenceService;
         private readonly ChannelWriter<EmailMessage> _emailChannel;
+        private readonly UserManager<ApplicationUser> _userManager;
 
         public NotificationDispatchService(
             IRepository<Notification, ApplicationDbContext> notificationRepo,
             IUserService userService,
             ILogger<INotificationService> logger,
             INotificationPreferenceService preferenceService,
-            ChannelWriter<EmailMessage> emailChannel)
+            ChannelWriter<EmailMessage> emailChannel,
+            UserManager<ApplicationUser> userManager)
             : base(notificationRepo, userService, logger)
         {
             _preferenceService = preferenceService;
             _emailChannel = emailChannel;
+            _userManager = userManager;
         }
 
         public override async Task SendNotificationAsync(Notification notification, NotificationType notificationType)
@@ -60,6 +64,14 @@ namespace MH.Capstone.Domain.Services.Notifications
         {
             if (string.IsNullOrWhiteSpace(user.Email))
                 return;
+
+            // Admin-created accounts use made-up addresses; mailing them would bounce and hurt sender reputation
+            var claims = await _userManager.GetClaimsAsync(user);
+            if (claims.Any(c => c.Type == ApplicationUser.SuppressEmailClaimType))
+            {
+                _logger.LogInformation("Email suppressed for user {UserId}", user.Id);
+                return;
+            }
 
             var message = new EmailMessage(
                 user.Email,

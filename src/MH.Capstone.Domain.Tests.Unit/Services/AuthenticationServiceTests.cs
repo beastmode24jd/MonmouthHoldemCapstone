@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using MH.Capstone.Domain.DataModels;
 using MH.Capstone.Domain.Services;
 using Microsoft.AspNetCore.Identity;
@@ -105,6 +106,49 @@ public class AuthenticationServiceTests
 
         // ASSERT - Verify user was created ******************
         Assert.That(result, Is.True, "Registration should succeed");
+        AssertAllMockVerifySetups();
+    }
+
+    [Test]
+    public async Task CreateUserWithoutEmailAsync_CreatesConfirmedUserWithSuppressEmailClaimBeforeNotifying()
+    {
+        const string email = "fake@example.com";
+        const string password = "Test@123!";
+        var calls = new List<string>();
+
+        _userManagerMock.Setup(x => x.CreateAsync(
+                It.Is<ApplicationUser>(u => u.Email == email && u.EmailConfirmed), password))
+            .ReturnsAsync(IdentityResult.Success).Verifiable(Times.Once);
+        _userManagerMock.Setup(x => x.AddClaimAsync(It.IsAny<ApplicationUser>(),
+                It.Is<Claim>(c => c.Type == ApplicationUser.SuppressEmailClaimType)))
+            .Callback(() => calls.Add("claim"))
+            .ReturnsAsync(IdentityResult.Success).Verifiable(Times.Once);
+        _userManagerMock.Setup(x => x.AddToRoleAsync(It.IsAny<ApplicationUser>(), "User"))
+            .ReturnsAsync(IdentityResult.Success).Verifiable(Times.Once);
+        _notificationServiceMock.Setup(s => s.SendNotificationAsync(
+                It.IsAny<Notification>(), It.IsAny<NotificationType>()))
+            .Callback(() => calls.Add("notify")).Returns(Task.CompletedTask).Verifiable(Times.Once);
+
+        var result = await _authService.CreateUserWithoutEmailAsync(email, password, "Fake User");
+
+        Assert.That(result.Succeeded, Is.True);
+        Assert.That(calls, Is.EqualTo(new[] { "claim", "notify" }), "Claim must exist before the welcome notification");
+        AssertAllMockVerifySetups();
+    }
+
+    [Test]
+    public async Task CreateUserWithoutEmailAsync_ClaimFails_DeletesUserAndSendsNothing()
+    {
+        _userManagerMock.Setup(x => x.CreateAsync(It.IsAny<ApplicationUser>(), It.IsAny<string>()))
+            .ReturnsAsync(IdentityResult.Success);
+        _userManagerMock.Setup(x => x.AddClaimAsync(It.IsAny<ApplicationUser>(), It.IsAny<Claim>()))
+            .ReturnsAsync(IdentityResult.Failed(new IdentityError { Description = "boom" }));
+        _userManagerMock.Setup(x => x.DeleteAsync(It.IsAny<ApplicationUser>()))
+            .ReturnsAsync(IdentityResult.Success).Verifiable(Times.Once);
+
+        var result = await _authService.CreateUserWithoutEmailAsync("fake@example.com", "Test@123!", "Fake User");
+
+        Assert.That(result.Succeeded, Is.False);
         AssertAllMockVerifySetups();
     }
 

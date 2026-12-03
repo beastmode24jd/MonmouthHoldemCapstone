@@ -1,5 +1,6 @@
 ﻿using MH.Capstone.Domain.DataModels;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,6 +20,9 @@ namespace MH.Capstone.Domain.Services.Abstraction
 	    Task<bool> ReactivateAccountAsync(string email, string password);
 
         Task<bool> RegisterUserAsync(string email, string password, string displayName = "UNSET");
+
+        // Creates an already-confirmed account that is never sent email. Returns Identity's errors on failure.
+        Task<IdentityResult> CreateUserWithoutEmailAsync(string email, string password, string displayName);
 
         Task SignInUserAsync(HttpContext httpContext, string email, bool rememberMe);
 

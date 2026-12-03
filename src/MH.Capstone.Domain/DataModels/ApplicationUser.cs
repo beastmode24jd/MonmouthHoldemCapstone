@@ -8,6 +8,9 @@ namespace MH.Capstone.Domain.DataModels
     // like password hashing, email confirmation, two-factor auth, etc.
     public class ApplicationUser : IdentityUser
     {
+        // Identity claim marking an account whose address must never be emailed (admin-created test accounts).
+        public const string SuppressEmailClaimType = "mh:suppress_email";
+
         // Identity already provides: Id, Email, UserName, PasswordHash, etc.
         // Add custom properties if needed:
 

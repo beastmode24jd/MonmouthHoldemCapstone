@@ -392,6 +392,51 @@ namespace MH.Capstone.WebApp.Controllers
             return RedirectToAction(nameof(Manage));
         }
 
+        // Creates a ready-to-use account that skips email confirmation and is never emailed,
+        // so made-up addresses can't bounce and hurt the site's email sender reputation.
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> CreateUser(RegisterViewModel model, string adminPassword, string? auditDetails)
+        {
+            if (!await VerifyAdminPasswordAsync(adminPassword))
+            {
+                TempData["Error"] = "Invalid administrator credentials.";
+                return RedirectToAction(nameof(Manage));
+            }
+
+            if (!ModelState.IsValid)
+            {
+                TempData["Error"] = string.Join(" ", ModelState.Values
+                    .SelectMany(v => v.Errors).Select(e => e.ErrorMessage).Distinct());
+                return RedirectToAction(nameof(Manage));
+            }
+
+            var result = await _authService.CreateUserWithoutEmailAsync(model.Email, model.Password, model.DisplayName);
+            if (!result.Succeeded)
+            {
+                TempData["Error"] = "Could not create the account. " +
+                    string.Join(" ", result.Errors.Select(e => e.Description));
+                return RedirectToAction(nameof(Manage));
+            }
+
+            var adminUser = await _userManager.GetUserAsync(User);
+            var newUser = await _userManager.FindByEmailAsync(model.Email);
+            if (adminUser != null && newUser != null)
+            {
+                await _auditService.LogActionAsync(new AuditLog
+                {
+                    ActionType = AuditActionType.UserCreated,
+                    PerformingUserId = adminUser.GuidId,
+                    TargetUserId = newUser.GuidId,
+                    Details = string.IsNullOrWhiteSpace(auditDetails) ? null : auditDetails,
+                    Timestamp = DateTimeOffset.UtcNow
+                });
+            }
+
+            TempData["Success"] = $"Account {model.Email} created. It can sign in now and will never be emailed.";
+            return RedirectToAction(nameof(Manage));
+        }
+
         [HttpGet]
         [Route("/Admin/SearchUsers")]
         public async Task<IActionResult> SearchUsers([FromQuery] string term, [FromQuery] bool? findLocked)
