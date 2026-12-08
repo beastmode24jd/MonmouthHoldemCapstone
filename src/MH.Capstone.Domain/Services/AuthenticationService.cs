@@ -154,9 +154,19 @@ namespace MH.Capstone.Domain.Services
         public async Task<bool> ResetPasswordWithTokenAsync(string email, string token, string newPassword)
         {
             var user = await _userManager.FindByEmailAsync(email);
-            if (user == null) return false;
+            if (user == null)
+            {
+                _logger.LogWarning("Password reset failed for {Email}: no user with that email", email);
+                return false;
+            }
 
             var result = await _userManager.ResetPasswordAsync(user, token, newPassword);
+            if (!result.Succeeded)
+            {
+                // Identity uses the same call for token and password-policy failures; the codes say which.
+                _logger.LogWarning("Password reset failed for {Email}: {Errors}", email,
+                    string.Join("; ", result.Errors.Select(e => $"{e.Code}: {e.Description}")));
+            }
             return result.Succeeded;
         }
 
