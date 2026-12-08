@@ -259,6 +259,45 @@ public class AccountControllerTests
     }
 
     [Test]
+    public async Task ResetPassword_Post_WeakPassword_ShowsPolicyErrorAndDoesNotReset()
+    {
+        var model = new ResetPasswordViewModel { Email = "test@example.com", Token = "dG9rZW4", NewPassword = "weak", ConfirmNewPassword = "weak" };
+        _mockAuthService.Setup(s => s.IsPasswordValid("weak")).Returns(false);
+
+        var result = await _controller.ResetPassword(model);
+
+        Assert.That(result, Is.TypeOf<ViewResult>());
+        Assert.That(_controller.ModelState[nameof(model.NewPassword)]!.Errors, Has.Count.EqualTo(1));
+        _mockAuthService.Verify(s => s.ResetPasswordWithTokenAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Test]
+    public async Task ResetPassword_Post_MalformedToken_ShowsInvalidLinkErrorAndDoesNotReset()
+    {
+        var model = new ResetPasswordViewModel { Email = "test@example.com", Token = "a", NewPassword = "Strong@123", ConfirmNewPassword = "Strong@123" };
+        _mockAuthService.Setup(s => s.IsPasswordValid(model.NewPassword)).Returns(true);
+
+        var result = await _controller.ResetPassword(model);
+
+        Assert.That(result, Is.TypeOf<ViewResult>());
+        Assert.That(_controller.ModelState[string.Empty]!.Errors, Has.Count.EqualTo(1));
+        _mockAuthService.Verify(s => s.ResetPasswordWithTokenAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Test]
+    public async Task ResetPassword_Post_ValidPasswordAndToken_RedirectsToLogin()
+    {
+        var model = new ResetPasswordViewModel { Email = "test@example.com", Token = "dG9rZW4", NewPassword = "Strong@123", ConfirmNewPassword = "Strong@123" };
+        _mockAuthService.Setup(s => s.IsPasswordValid(model.NewPassword)).Returns(true);
+        _mockAuthService.Setup(s => s.ResetPasswordWithTokenAsync(model.Email, "token", model.NewPassword)).ReturnsAsync(true);
+
+        var result = await _controller.ResetPassword(model);
+
+        Assert.That(result, Is.TypeOf<RedirectToActionResult>());
+        Assert.That(((RedirectToActionResult)result).ActionName, Is.EqualTo("Login"));
+    }
+
+    [Test]
     public async Task ResendVerification_Post_SendsVerificationNotification_WhenUserExistsAndNotConfirmed()
     {
         var model = new ResendVerificationViewModel { Email = "test@example.com" };

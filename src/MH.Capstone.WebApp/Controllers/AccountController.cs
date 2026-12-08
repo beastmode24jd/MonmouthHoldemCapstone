@@ -507,7 +507,27 @@ namespace MH.Capstone.WebApp.Controllers
             if (!ModelState.IsValid)
                 return View(model);
 
-            var rawToken = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(model.Token));
+            // Check the policy here so a weak password isn't reported as an expired link.
+            if (!_authService.IsPasswordValid(model.NewPassword))
+            {
+                ModelState.AddModelError(nameof(model.NewPassword),
+                    "Password must be at least 8 characters with uppercase, lowercase, number, and symbol.");
+                return View(model);
+            }
+
+            string rawToken;
+            try
+            {
+                rawToken = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(model.Token));
+            }
+            catch (FormatException)
+            {
+                _logger.LogWarning("Password reset for {Email} submitted a malformed token", model.Email);
+                ModelState.AddModelError(string.Empty,
+                    "The reset link is invalid or has expired. Please request a new one.");
+                return View(model);
+            }
+
             var ok = await _authService.ResetPasswordWithTokenAsync(model.Email, rawToken, model.NewPassword);
 
             if (!ok)
